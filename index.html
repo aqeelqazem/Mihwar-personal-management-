@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#132d2b"><meta name="description" content="مركزك الشخصي لإدارة المال والمواعيد والأعمال والتطبيقات">
+  <title>مِحور | مركز الإدارة الشخصية</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="authScreen" class="auth-wrap hidden"><div class="auth-card"><div class="brand-mark">م</div><h1>مِحور</h1><p class="muted">مركزك الشخصي لإدارة حياتك وأعمالك</p><div class="tabs"><button class="tab active" data-auth="login">تسجيل الدخول</button><button class="tab" data-auth="signup">إنشاء حساب</button></div><form id="authForm"><label>البريد الإلكتروني<input id="authEmail" type="email" autocomplete="username" required></label><label>كلمة المرور<input id="authPassword" type="password" minlength="8" autocomplete="current-password" required></label><button class="primary wide" id="authSubmit">دخول آمن</button></form><button class="link-btn" id="resetPassword">نسيت كلمة المرور؟</button><p id="authMessage" class="form-message"></p><p class="tiny muted">بيانات كل حساب معزولة عن الحسابات الأخرى. لا تشارك كلمة المرور أو رموز التحقق.</p></div></div>
+<div id="app" class="app-shell hidden">
+  <aside class="sidebar"><div class="brand"><div class="brand-mark">م</div><div><b>مِحور</b><small>إدارة شخصية متكاملة</small></div></div><nav id="sideNav">
+    <button class="nav-item active" data-page="dashboard"><span>⌂</span> لوحة التحكم</button>
+    <button class="nav-item" data-page="agenda"><span>▦</span> الأجندة والمواعيد</button>
+    <button class="nav-item" data-page="finance"><span>◈</span> الإدارة المالية</button>
+    <button class="nav-item" data-page="accounts"><span>▤</span> البنوك والبطاقات</button>
+    <button class="nav-item" data-page="reports"><span>▥</span> التقارير والتحليلات</button>
+    <button class="nav-item" data-page="work"><span>▣</span> الأعمال والمشاريع</button>
+    <button class="nav-item" data-page="apps"><span>▦</span> تطبيقاتي</button>
+    <button class="nav-item" data-page="notes"><span>✎</span> الملاحظات</button>
+    <button class="nav-item" data-page="settings"><span>⚙</span> الإعدادات والحماية</button>
+  </nav><div class="sidebar-bottom"><div class="sync-state" id="syncState"><i></i><span>وضع محلي تجريبي</span></div><button class="nav-item" id="logoutBtn"><span>⇥</span> تسجيل الخروج</button></div></aside>
+  <main class="main"><header class="topbar"><button class="mobile-menu" id="menuBtn">☰</button><div><div class="eyebrow" id="todayLabel"></div><h2 id="pageTitle">لوحة التحكم</h2></div><div class="top-actions"><button class="icon-btn" id="themeToggle" title="تغيير المظهر">◐</button><div class="user-chip"><span class="avatar" id="userAvatar">م</span><span id="userLabel">حسابي</span></div></div></header>
+    <section id="pageContent" class="content"></section>
+    <footer>مِحور · بياناتك ملكك · <span id="footerMode">وضع تجريبي محلي</span></footer>
+  </main>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<dialog id="itemDialog"><form method="dialog" id="itemForm"><div class="dialog-head"><h3 id="dialogTitle">إضافة</h3><button class="icon-btn" value="cancel" aria-label="إغلاق">×</button></div><div id="dialogFields" class="form-grid"></div><div class="dialog-actions"><button class="secondary" value="cancel">إلغاء</button><button class="primary" id="saveItem" value="default">حفظ</button></div></form></dialog>
+<script type="module" src="app.js"></script>
+</body></html>
