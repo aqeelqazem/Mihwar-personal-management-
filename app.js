@@ -1,6 +1,8 @@
 import { FIREBASE_CONFIG, APP_CHECK_SITE_KEY } from './config.js';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const configured=FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('YOUR_');
+const requiredFirebaseKeys=['apiKey','authDomain','projectId','appId'];
+const missingFirebaseKeys=requiredFirebaseKeys.filter(k=>!FIREBASE_CONFIG[k] || String(FIREBASE_CONFIG[k]).includes('YOUR_'));
+const configured=missingFirebaseKeys.length===0;
 const DBKEY='mihwar-v1';
 const emptyData=()=>({transactions:[],accounts:[],events:[],tasks:[],apps:[],notes:[],projects:[],settings:{baseCurrency:'IQD',usdRate:1500,theme:'system',displayCurrency:'both',budget:{},profileName:''}});
 let data=emptyData(), user=null, cloud=false, unsubscribers=[], page='dashboard', authMode='login', editing=null, toastTimer;
@@ -8,7 +10,7 @@ const uid=()=>crypto.randomUUID();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=(n,c='IQD')=>new Intl.NumberFormat('ar-IQ',{maximumFractionDigits:c==='IQD'?0:2}).format(Number(n)||0)+' '+c;
 const dateFmt=d=>d?new Date(d+'T00:00:00').toLocaleDateString('ar-IQ',{year:'numeric',month:'short',day:'numeric'}):'—';
-const today=()=>new Date().toISOString().slice(0,10);
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3000)}
 function saveLocal(){localStorage.setItem(DBKEY,JSON.stringify(data))}
 function loadLocal(){try{const x=JSON.parse(localStorage.getItem(DBKEY)||'null');if(x)data={...emptyData(),...x,settings:{...emptyData().settings,...x.settings}}}catch{data=emptyData()}}
@@ -17,29 +19,151 @@ function setSync(label,online=false){$('#syncState').classList.toggle('online',o
 function showAuth(show){$('#authScreen').classList.toggle('hidden',!show);$('#app').classList.toggle('hidden',show)}
 function cleanUnsubs(){unsubscribers.forEach(f=>f());unsubscribers=[]}
 async function startFirebase(){
-  if(!configured){loadLocal();cloud=false;setSync('وضع محلي تجريبي');showAuth(false);render();return}
+  if(!configured){
+    loadLocal();cloud=false;setSync('وضع محلي تجريبي');showAuth(false);render();
+    console.warn('[MIHWAR] Firebase is not configured. Missing/placeholder fields:',missingFirebaseKeys);
+    return;
+  }
   try{
-    const [{initializeApp},{getAuth,onAuthStateChanged},{getFirestore,collection,onSnapshot,doc,setDoc,deleteDoc,serverTimestamp},{initializeAppCheck,ReCaptchaEnterpriseProvider}]=await Promise.all([
-      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js')
+    const [{initializeApp},{getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut},{getFirestore,collection,onSnapshot,doc,setDoc,deleteDoc,writeBatch}]=await Promise.all([
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')
     ]);
-    const app=initializeApp(FIREBASE_CONFIG);if(APP_CHECK_SITE_KEY){try{initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY),isTokenAutoRefreshEnabled:true})}catch(e){console.warn('App Check',e)}}
-    const auth=getAuth(app), db=getFirestore(app);window.MIH={auth,db,api:{onAuthStateChanged,collection,onSnapshot,doc,setDoc,deleteDoc,serverTimestamp}};
-    onAuthStateChanged(auth,async u=>{user=u;cleanUnsubs();if(!u){showAuth(true);setSync('غير مسجل الدخول');return}showAuth(false);cloud=true;data=emptyData();setSync('جارٍ الاتصال بالسحابة');const cols=['transactions','accounts','events','tasks','apps','notes','projects','settings'];let first=true;for(const c of cols){const ref=collection(db,'users',u.uid,c);const unsub=onSnapshot(ref,snap=>{if(c==='settings'){const docData=snap.docs[0]?.data();if(docData)data.settings={...data.settings,...docData}}else data[c]=snap.docs.map(d=>({id:d.id,...d.data()}));if(first){first=false}applyTheme();render();setSync('متصل ومتزامن',true)},err=>{console.error(err);setSync('تعذر المزامنة');toast('تعذر تحميل '+c+'؛ تحقق من قواعد الأمان والاتصال')});unsubscribers.push(unsub)}$('#userLabel').textContent=u.email||'حسابي';$('#userAvatar').textContent=(u.email||'م').slice(0,1).toUpperCase();});
-    $('#authForm').onsubmit=async e=>{e.preventDefault();const email=$('#authEmail').value.trim(),password=$('#authPassword').value;$('#authSubmit').disabled=true;try{const m=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');if(authMode==='signup'){const cred=await m.createUserWithEmailAndPassword(auth,email,password);await m.sendEmailVerification(cred.user);await m.signOut(auth);$('#authMessage').textContent='تم إنشاء الحساب وإرسال رسالة تحقق إلى بريدك. افتح الرسالة ثم سجّل الدخول.'}else{const cred=await m.signInWithEmailAndPassword(auth,email,password);if(!cred.user.emailVerified){await m.signOut(auth);$('#authMessage').textContent='يرجى تأكيد بريدك الإلكتروني من رسالة التحقق قبل تسجيل الدخول.'}else $('#authMessage').textContent=''}}catch(err){$('#authMessage').textContent=authError(err.code)}finally{$('#authSubmit').disabled=false}};
-    $('#resetPassword').onclick=async()=>{const email=$('#authEmail').value.trim();if(!email)return toast('أدخل البريد الإلكتروني أولاً');try{const m=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');await m.sendPasswordResetEmail(auth,email);toast('تم إرسال رابط إعادة تعيين كلمة المرور')}catch(e){toast(authError(e.code))}};
-    $('#logoutBtn').onclick=async()=>{const m=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');await m.signOut(auth)};
-  }catch(e){console.error(e);loadLocal();cloud=false;setSync('تعذر تهيئة السحابة');showAuth(false);render();toast('تعذر الاتصال بخدمات Firebase؛ يعمل التطبيق محلياً مؤقتاً')}
+    const app=initializeApp(FIREBASE_CONFIG);
+    if(APP_CHECK_SITE_KEY){
+      try{
+        const {initializeAppCheck,ReCaptchaEnterpriseProvider}=await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js');
+        initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY),isTokenAutoRefreshEnabled:true});
+      }catch(e){console.error('[MIHWAR] App Check initialization failed:',e);setSync('السحابة تعمل؛ تحقق App Check مطلوب')}
+    }
+    const auth=getAuth(app), db=getFirestore(app);
+    window.MIH={auth,db,api:{onAuthStateChanged,collection,onSnapshot,doc,setDoc,deleteDoc,writeBatch}};
+    $('#authForm').onsubmit=async e=>{
+      e.preventDefault();
+      const email=$('#authEmail').value.trim(),password=$('#authPassword').value;
+      $('#authSubmit').disabled=true;$('#authMessage').textContent='جارٍ تنفيذ الطلب…';
+      try{
+        if(authMode==='signup'){
+          const cred=await createUserWithEmailAndPassword(auth,email,password);
+          await sendEmailVerification(cred.user);
+          await signOut(auth);
+          $('#authMessage').textContent='تم إنشاء الحساب وإرسال رسالة تحقق إلى بريدك. افتح الرسالة ثم سجّل الدخول.';
+        }else{
+          const cred=await signInWithEmailAndPassword(auth,email,password);
+          if(!cred.user.emailVerified){await signOut(auth);$('#authMessage').textContent='يرجى تأكيد بريدك الإلكتروني من رسالة التحقق قبل تسجيل الدخول.'}
+          else $('#authMessage').textContent='تم تسجيل الدخول؛ جارٍ تحميل بياناتك…';
+        }
+      }catch(err){console.error('[MIHWAR] Authentication error:',err);$('#authMessage').textContent=authError(err.code)+' ('+(err.code||'unknown')+')'}
+      finally{$('#authSubmit').disabled=false}
+    };
+    $('#resetPassword').onclick=async()=>{
+      const email=$('#authEmail').value.trim();if(!email)return toast('أدخل البريد الإلكتروني أولاً');
+      try{await sendPasswordResetEmail(auth,email);toast('تم إرسال رابط إعادة تعيين كلمة المرور')}
+      catch(e){console.error(e);toast(authError(e.code))}
+    };
+    $('#logoutBtn').onclick=async()=>{try{await signOut(auth)}catch(e){console.error(e);toast('تعذر تسجيل الخروج')}};
+    onAuthStateChanged(auth, u=>{
+      if(u&&!u.emailVerified){signOut(auth);return}
+      user=u;cleanUnsubs();
+      if(!u){cloud=false;showAuth(true);setSync('غير مسجل الدخول');return}
+      showAuth(false);cloud=true;data=emptyData();setSync('جارٍ تحميل بيانات السحابة…');
+      const cols=['transactions','accounts','events','tasks','apps','notes','projects','settings'];
+      const loaded=new Set();let failed=false;
+      for(const c of cols){
+        const ref=collection(db,'users',u.uid,c);
+        const unsub=onSnapshot(ref,snap=>{
+          if(c==='settings'){
+            const settingsDoc=snap.docs.find(d=>d.id==='main')?.data();
+            if(settingsDoc)data.settings={...data.settings,...settingsDoc};
+          }else data[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
+          loaded.add(c);applyTheme();render();
+          if(!failed&&loaded.size===cols.length)setSync('متصل ومتزامن',true);
+        },err=>{
+          failed=true;console.error('[MIHWAR] Firestore listener error for '+c+':',err);
+          setSync('تعذر تحميل بيانات السحابة');
+          toast('فشل تحميل '+c+': '+(err.code||err.message||'تحقق من قواعد Firestore'));
+        });
+        unsubscribers.push(unsub);
+      }
+      $('#userLabel').textContent=u.email||'حسابي';
+      $('#userAvatar').textContent=(u.email||'م').slice(0,1).toUpperCase();
+    },err=>{
+      console.error('[MIHWAR] Auth state error:',err);cloud=false;showAuth(true);setSync('خطأ في المصادقة');
+      $('#authMessage').textContent='تعذر التحقق من حالة الحساب: '+(err.code||err.message||'خطأ غير معروف');
+    });
+  }catch(e){
+    console.error('[MIHWAR] Firebase startup error:',e);cloud=false;showAuth(true);setSync('تعذر تهيئة Firebase');
+    $('#authMessage').textContent='تعذر تشغيل Firebase: '+(e.code||e.message||String(e))+' — راجع إعدادات config.js والنطاق المصرح به واتصال الإنترنت.';
+  }
 }
-function authError(code){return ({'auth/email-already-in-use':'البريد مستخدم مسبقاً','auth/invalid-email':'البريد الإلكتروني غير صحيح','auth/weak-password':'كلمة المرور ضعيفة؛ استخدم 8 أحرف على الأقل','auth/invalid-credential':'بيانات الدخول غير صحيحة','auth/too-many-requests':'محاولات كثيرة؛ حاول لاحقاً','auth/network-request-failed':'تحقق من اتصال الإنترنت'})[code]||'تعذر إتمام العملية؛ تحقق من البيانات والإعدادات'}
+function authError(code){return ({
+  'auth/email-already-in-use':'البريد مستخدم مسبقاً','auth/invalid-email':'البريد الإلكتروني غير صحيح',
+  'auth/weak-password':'كلمة المرور ضعيفة؛ استخدم 8 أحرف على الأقل','auth/invalid-credential':'بيانات الدخول غير صحيحة',
+  'auth/too-many-requests':'محاولات كثيرة؛ حاول لاحقاً','auth/network-request-failed':'تحقق من اتصال الإنترنت',
+  'auth/operation-not-allowed':'لم يتم تفعيل Email/Password في Firebase Authentication',
+  'auth/api-key-not-valid.-please-pass-a-valid-api-key.':'مفتاح API غير صحيح؛ راجع config.js',
+  'auth/unauthorized-domain':'نطاق GitHub Pages غير مضاف إلى Authorized domains',
+  'auth/app-not-authorized':'هذا التطبيق أو النطاق غير مخول لاستخدام مشروع Firebase',
+  'auth/invalid-api-key':'مفتاح Firebase API غير صحيح',
+  'auth/user-not-found':'لا يوجد حساب بهذا البريد','auth/wrong-password':'كلمة المرور غير صحيحة'
+})[code]||'تعذر إتمام العملية؛ راجع رمز الخطأ وإعدادات Firebase'}
+function convertCurrency(amount,from,to){
+  const n=Number(amount)||0,rate=Number(data.settings.usdRate);
+  if(from===to)return n;
+  if(!Number.isFinite(rate)||rate<=0)throw new Error('سعر الصرف غير صالح؛ أدخل سعر الدولار بالدينار أولاً');
+  return from==='USD'?n*rate:n/rate;
+}
+async function writeFinancialTransaction(tx,accountUpdates=[]){
+  tx.updatedAt=new Date().toISOString();
+  if(cloud&&user){
+    const {db,api}=window.MIH,batch=api.writeBatch(db);
+    const {id,...body}=tx;batch.set(api.doc(db,'users',user.uid,'transactions',id),body,{merge:true});
+    for(const a of accountUpdates){const {id:aid,...abody}=a;batch.set(api.doc(db,'users',user.uid,'accounts',aid),{...abody,updatedAt:tx.updatedAt},{merge:true})}
+    await batch.commit();
+  }else{
+    const ti=data.transactions.findIndex(x=>x.id===tx.id);if(ti<0)data.transactions.unshift(tx);else data.transactions[ti]=tx;
+    for(const a of accountUpdates){const ai=data.accounts.findIndex(x=>x.id===a.id);if(ai<0)data.accounts.unshift(a);else data.accounts[ai]=a}
+    saveLocal();render();
+  }
+}
+
 async function put(col,item){item.updatedAt=new Date().toISOString();if(cloud&&user){const {db,api}=window.MIH;const {id,...body}=item;await api.setDoc(api.doc(db,'users',user.uid,col,id),body,{merge:true})}else{const i=data[col].findIndex(x=>x.id===item.id);if(i<0)data[col].unshift(item);else data[col][i]=item;saveLocal()}if(!cloud)render()}
-async function remove(col,id){const old=data[col].find(x=>x.id===id);if(col==='transactions'&&old){if(old.accountId){const a=data.accounts.find(x=>x.id===old.accountId);if(a){const delta=old.type==='income'?-Number(old.amount):Number(old.amount);await put('accounts',{...a,balance:Number(a.balance)+delta})}}if(old.type==='transfer'&&old.transferTo){const a=data.accounts.find(x=>x.id===old.transferTo);if(a)await put('accounts',{...a,balance:Number(a.balance)+Number(old.targetAmount||0)})}}if(cloud&&user){const {db,api}=window.MIH;await api.deleteDoc(api.doc(db,'users',user.uid,col,id))}else{data[col]=data[col].filter(x=>x.id!==id);saveLocal();render()}}
+async function remove(col,id){
+  const old=data[col].find(x=>x.id===id);
+  if(col==='accounts'&&data.transactions.some(t=>t.accountId===id||t.transferTo===id))throw new Error('لا يمكن حذف حساب مرتبط بحركات مالية؛ احذف أو انقل الحركات أولاً');
+  if(col==='transactions'&&old){
+    const updates=[];
+    if(old.accountId){
+      const a=data.accounts.find(x=>x.id===old.accountId);
+      if(a){let delta=0;if(old.type==='income')delta=-convertCurrency(old.amount,old.currency||a.currency||'IQD',a.currency||'IQD');else delta=convertCurrency(old.amount,old.currency||a.currency||'IQD',a.currency||'IQD');updates.push({...a,balance:Number(a.balance)+delta})}
+    }
+    if(old.type==='transfer'&&old.transferTo){
+      const a=data.accounts.find(x=>x.id===old.transferTo);
+      if(a)updates.push({...a,balance:Number(a.balance)+Number(old.targetAmount||0)})
+    }
+    if(cloud&&user){
+      const {db,api}=window.MIH,batch=api.writeBatch(db);
+      batch.delete(api.doc(db,'users',user.uid,'transactions',id));
+      for(const a of updates){const {id:aid,...body}=a;batch.set(api.doc(db,'users',user.uid,'accounts',aid),body,{merge:true})}
+      await batch.commit();
+    }else{
+      data.transactions=data.transactions.filter(x=>x.id!==id);
+      for(const a of updates){const i=data.accounts.findIndex(x=>x.id===a.id);if(i>=0)data.accounts[i]=a}
+      saveLocal();render();
+    }
+    return;
+  }
+  if(cloud&&user){const {db,api}=window.MIH;await api.deleteDoc(api.doc(db,'users',user.uid,col,id))}
+  else{data[col]=data[col].filter(x=>x.id!==id);saveLocal();render()}
+}
 async function saveSettings(patch){data.settings={...data.settings,...patch};if(cloud&&user){const {db,api}=window.MIH;await api.setDoc(api.doc(db,'users',user.uid,'settings','main'),data.settings,{merge:true})}else saveLocal();applyTheme();render()}
 function nav(p){page=p;$$('.nav-item[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===p));$('#pageTitle').textContent=({dashboard:'لوحة التحكم',agenda:'الأجندة والمواعيد',finance:'الإدارة المالية',accounts:'البنوك والبطاقات',reports:'التقارير والتحليلات',work:'الأعمال والمشاريع',apps:'تطبيقاتي',notes:'الملاحظات',settings:'الإعدادات والحماية'})[p];$('#sideNav').classList.remove('open');render()}
 function openForm(title,fields,initial={},onSave){editing={onSave};$('#dialogTitle').textContent=title;$('#dialogFields').innerHTML=fields.map(f=>{let v=initial[f.name]??f.value??'';let input=f.type==='select'?`<select name="${f.name}" ${f.required?'required':''}>${f.options.map(o=>`<option value="${esc(o.value)}" ${String(v)===String(o.value)?'selected':''}>${esc(o.label)}</option>`).join('')}</select>`:f.type==='textarea'?`<textarea name="${f.name}" ${f.required?'required':''}>${esc(v)}</textarea>`:`<input name="${f.name}" type="${f.type||'text'}" value="${esc(v)}" ${f.required?'required':''} ${f.step?`step="${f.step}"`:''} ${f.min!==undefined?`min="${f.min}"`:''}>`;return `<label class="${f.full?'full':''}">${esc(f.label)}${input}</label>`}).join('');$('#itemDialog').showModal();$('#itemForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target),obj=Object.fromEntries(fd.entries());for(const f of fields)if(f.type==='number')obj[f.name]=Number(obj[f.name]||0);try{await onSave(obj);$('#itemDialog').close();toast('تم الحفظ بنجاح')}catch(err){console.error(err);toast('تعذر الحفظ؛ تحقق من الاتصال والصلاحيات')}}}
 function addButton(text,fn){return `<button class="primary" data-action="${text}" id="addMain">＋ ${text}</button>`}
 function empty(msg='لا توجد سجلات حتى الآن'){return `<div class="empty">${msg}</div>`}
 function cardStat(label,value,note,icon){return `<div class="card"><div class="stat-label">${icon||'◈'} ${label}</div><div class="stat-value">${value}</div><div class="stat-note">${note||''}</div></div>`}
-function txTotals(period='month'){const now=new Date(),key=period==='year'?now.getFullYear():now.toISOString().slice(0,7);return data.transactions.filter(t=>period==='year'?String(t.date||'').startsWith(key):String(t.date||'').startsWith(key)).reduce((a,t)=>{let v=toBase(t.amount,t.currency);if(t.type==='income')a.income+=v;else a.expense+=v;return a},{income:0,expense:0})}
+function txTotals(period='month'){const now=new Date(),key=period==='year'?String(now.getFullYear()):`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;return data.transactions.filter(t=>String(t.date||'').startsWith(key)).reduce((a,t)=>{const v=toBase(t.amount,t.currency);if(t.type==='income')a.income+=v;else if(t.type==='expense')a.expense+=v;return a},{income:0,expense:0})}
 function toBase(amount,currency){const rate=Number(data.settings.usdRate)||1500;return currency==='USD'?Number(amount)*rate:Number(amount)}
 function fmtBase(v){return money(v,'IQD')}
 function monthTx(){const k=today().slice(0,7);return data.transactions.filter(t=>(t.date||'').startsWith(k))}
@@ -53,12 +177,22 @@ function reportsPage(){const year=new Date().getFullYear(),months=Array.from({le
 function workPage(){return `<div class="section-head"><h3>المشاريع والأعمال</h3><button class="primary" id="addProject">＋ مشروع</button></div><div class="app-grid">${data.projects.map(p=>`<div class="panel"><span class="badge">${esc(p.status||'قيد التنفيذ')}</span><h3>${esc(p.title)}</h3><p class="tiny muted">${esc(p.description||'')}</p><div class="progress"><i style="width:${Math.min(100,Math.max(0,p.progress||0))}%"></i></div><small class="muted">الإنجاز ${p.progress||0}%</small><div><button class="link-btn" data-delete="projects" data-id="${p.id}">حذف</button></div></div>`).join('')||empty('أضف مشاريعك لمتابعة تقدمها')}</div>`}
 function appsPage(){return `<div class="section-head"><div><h3>مركز تطبيقاتك</h3><p class="tiny muted">أضف روابط أدواتك ومواقعك المفضلة للوصول السريع.</p></div><button class="primary" id="addApp">＋ إضافة تطبيق</button></div><div class="app-grid">${data.apps.map(a=>`<div class="app-tile-wrap"><a class="app-tile" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer"><span class="app-icon">${esc(a.icon||'▣')}</span><b>${esc(a.name)}</b><small class="muted" style="display:block;margin-top:5px">${esc(a.category||'عام')}</small></a><button class="link-btn" data-delete="apps" data-id="${a.id}">إزالة</button></div>`).join('')||empty('لم تضف تطبيقات بعد')}</div><div class="security-box"><b>ملاحظة حول فتح التطبيقات</b><p>تفتح الروابط الخارجية في تبويب مستقل. تضمين موقع خارجي داخل مِحور يعتمد على سياسة الموقع نفسه، لذلك لا يمكن ضمان تشغيل كل المواقع داخل نافذة واحدة.</p></div>`}
 function notesPage(){return `<div class="section-head"><h3>الملاحظات والأفكار</h3><button class="primary" id="addNote">＋ ملاحظة</button></div><div class="app-grid">${data.notes.map(n=>`<div class="panel"><h3>${esc(n.title)}</h3><p class="tiny" style="white-space:pre-wrap;line-height:1.8">${esc(n.body)}</p><small class="muted">${dateFmt(n.date)}</small><div><button class="link-btn" data-delete="notes" data-id="${n.id}">حذف</button></div></div>`).join('')||empty('مساحة لتدوين الأفكار والمعلومات غير الحساسة')}</div>`}
-function settingsPage(){return `<div class="grid-2"><div class="panel"><h3>التفضيلات العامة</h3><div class="form-grid"><label>العملة الافتراضية<select id="baseCurrency"><option value="IQD" ${data.settings.baseCurrency==='IQD'?'selected':''}>الدينار العراقي</option><option value="USD" ${data.settings.baseCurrency==='USD'?'selected':''}>الدولار الأمريكي</option></select></label><label>طريقة عرض الأرصدة<select id="displayCurrency"><option value="both" ${data.settings.displayCurrency==='both'?'selected':''}>العملتان معاً</option><option value="IQD" ${data.settings.displayCurrency==='IQD'?'selected':''}>الدينار</option><option value="USD" ${data.settings.displayCurrency==='USD'?'selected':''}>الدولار</option></select></label><label>سعر 1 دولار بالدينار<input id="usdRate" type="number" min="1" step="1" value="${Number(data.settings.usdRate)||1500}"></label><label>المظهر<select id="theme"><option value="system" ${data.settings.theme==='system'?'selected':''}>حسب الجهاز</option><option value="light" ${data.settings.theme==='light'?'selected':''}>فاتح</option><option value="dark" ${data.settings.theme==='dark'?'selected':''}>داكن</option></select></label></div><button class="primary" id="savePrefs" style="margin-top:14px">حفظ التفضيلات</button><div class="security-box"><b>تثبيت المظهر</b><p>تُزامن تفضيلات المظهر والعملة مع حسابك عند تفعيل الاتصال السحابي.</p></div></div><div class="panel"><h3>النسخ الاحتياطي والبيانات</h3><p class="tiny muted">نزّل نسخة JSON من بياناتك للاحتفاظ بها، أو استورد نسخة سابقة. احتفظ بالملف في مكان خاص وآمن.</p><div class="toolbar"><button class="primary" id="backup">تنزيل نسخة احتياطية</button><label class="secondary" style="cursor:pointer">استيراد نسخة<input id="restore" type="file" accept="application/json" hidden></label></div><div class="security-box"><b>حالة الاتصال</b><p>${cloud?'الحساب متصل بالسحابة. تتم مزامنة السجلات عبر حسابك.':'وضع محلي تجريبي: البيانات محفوظة على هذا المتصفح فقط ولا تتم مزامنتها.'}</p></div></div></div><div class="panel" style="margin-top:16px"><h3>الحماية والخصوصية</h3><div class="security-box"><b>تسجيل الدخول</b><p>عند إعداد Firebase فعّل التحقق بخطوتين (MFA) من Identity Platform للحسابات التي تدعم ذلك، واستخدم كلمة مرور فريدة وقوية.</p></div><div class="security-box"><b>عزل البيانات</b><p>قواعد Firestore المرفقة تقصر القراءة والكتابة على UID صاحب الحساب. لا تضع مفاتيح خادم أو أسراراً في ملفات الواجهة العامة.</p></div><div class="security-box"><b>حدود الحماية</b><p>Firebase يوفر تشفير النقل والتخزين وإدارة الهوية، لكنه ليس تشفيراً تاماً بين الأجهزة (End-to-End). لا تسجل أسرار البطاقات أو كلمات المرور أو معلومات شديدة الحساسية هنا.</p></div></div>`}
-function bindPage(){const on=(id,fn)=>{const e=$(id);if(e)e.onclick=fn};on('#manageBudget',budgetForm);on('#addIncome',()=>transactionForm('income'));on('#addExpense',()=>transactionForm('expense'));on('#addTransfer',transferForm);on('#addEvent',eventForm);on('#addTask',taskForm);on('#addAccount',accountForm);on('#addProject',projectForm);on('#addApp',appForm);on('#addNote',noteForm);on('#savePrefs',async()=>{await saveSettings({baseCurrency:$('#baseCurrency').value,displayCurrency:$('#displayCurrency').value,usdRate:Number($('#usdRate').value),theme:$('#theme').value});toast('تم تحديث الإعدادات')});on('#backup',backup);on('#restore',()=>{});const restore=$('#restore');if(restore)restore.onchange=restoreBackup;on('#exportCsv',exportCsv);$$('[data-go]').forEach(b=>b.onclick=()=>nav(b.dataset.go));$$('[data-delete]').forEach(b=>b.onclick=async()=>{if(confirm('هل تريد حذف هذا السجل؟')){await remove(b.dataset.delete,b.dataset.id);toast('تم الحذف')}});$$('[data-done]').forEach(b=>b.onclick=async()=>{const t=data.tasks.find(x=>x.id===b.dataset.done);if(t)await put('tasks',{...t,done:!t.done})});}
+function settingsPage(){return `<div class="grid-2"><div class="panel"><h3>التفضيلات العامة</h3><div class="form-grid"><label>العملة الافتراضية<select id="baseCurrency"><option value="IQD" ${data.settings.baseCurrency==='IQD'?'selected':''}>الدينار العراقي</option><option value="USD" ${data.settings.baseCurrency==='USD'?'selected':''}>الدولار الأمريكي</option></select></label><label>طريقة عرض الأرصدة<select id="displayCurrency"><option value="both" ${data.settings.displayCurrency==='both'?'selected':''}>العملتان معاً</option><option value="IQD" ${data.settings.displayCurrency==='IQD'?'selected':''}>الدينار</option><option value="USD" ${data.settings.displayCurrency==='USD'?'selected':''}>الدولار</option></select></label><label>سعر 1 دولار بالدينار<input id="usdRate" type="number" min="1" step="1" value="${Number(data.settings.usdRate)||1500}"></label><label>المظهر<select id="theme"><option value="system" ${data.settings.theme==='system'?'selected':''}>حسب الجهاز</option><option value="light" ${data.settings.theme==='light'?'selected':''}>فاتح</option><option value="dark" ${data.settings.theme==='dark'?'selected':''}>داكن</option></select></label></div><button class="primary" id="savePrefs" style="margin-top:14px">حفظ التفضيلات</button><div class="security-box"><b>تثبيت المظهر</b><p>تُزامن تفضيلات المظهر والعملة مع حسابك عند تفعيل الاتصال السحابي.</p></div></div><div class="panel"><h3>النسخ الاحتياطي والبيانات</h3><p class="tiny muted">نزّل نسخة JSON من بياناتك للاحتفاظ بها، أو استورد نسخة سابقة. احتفظ بالملف في مكان خاص وآمن.</p><div class="toolbar"><button class="primary" id="backup">تنزيل نسخة احتياطية</button><label class="secondary" style="cursor:pointer">استيراد نسخة<input id="restore" type="file" accept="application/json" hidden></label></div><div class="security-box"><b>حالة الاتصال</b><p>${cloud?'الحساب متصل بالسحابة. تتم مزامنة السجلات عبر حسابك.':'وضع محلي تجريبي: البيانات محفوظة على هذا المتصفح فقط ولا تتم مزامنتها.'}</p></div></div></div><div class="panel" style="margin-top:16px"><h3>الحماية والخصوصية</h3><div class="security-box"><b>تشخيص إعداد Firebase</b><p>${configured?'إعدادات Firebase الأساسية موجودة. معرّف المشروع: '+esc(FIREBASE_CONFIG.projectId):'الإعدادات غير مكتملة؛ التطبيق يعمل محلياً. الحقول الناقصة أو التي ما زالت بالقيم الافتراضية: '+missingFirebaseKeys.join('، ')+'. افتح config.js واستبدل القيم من إعدادات تطبيق الويب في Firebase.'}</p><p>إذا عدّلت config.js ولم يتغير الوضع، حدّث الموقع تحديثاً قسرياً وامسح بيانات الموقع أو أزل Service Worker القديم من إعدادات المتصفح.</p></div><div class="security-box"><b>تسجيل الدخول</b><p>فعّل Email/Password في Firebase Authentication، وأضف نطاق GitHub Pages إلى Authorized domains، واستخدم كلمة مرور فريدة وقوية.</p></div><div class="security-box"><b>عزل البيانات</b><p>قواعد Firestore المرفقة تقصر القراءة والكتابة على UID صاحب الحساب. لا تضع مفاتيح خادم أو أسراراً في ملفات الواجهة العامة.</p></div><div class="security-box"><b>حدود الحماية</b><p>Firebase يوفر تشفير النقل والتخزين وإدارة الهوية، لكنه ليس تشفيراً تاماً بين الأجهزة (End-to-End). لا تسجل أسرار البطاقات أو كلمات المرور أو معلومات شديدة الحساسية هنا.</p></div></div>`}
+function bindPage(){const on=(id,fn)=>{const e=$(id);if(e)e.onclick=fn};on('#manageBudget',budgetForm);on('#addIncome',()=>transactionForm('income'));on('#addExpense',()=>transactionForm('expense'));on('#addTransfer',transferForm);on('#addEvent',eventForm);on('#addTask',taskForm);on('#addAccount',accountForm);on('#addProject',projectForm);on('#addApp',appForm);on('#addNote',noteForm);on('#savePrefs',async()=>{await saveSettings({baseCurrency:$('#baseCurrency').value,displayCurrency:$('#displayCurrency').value,usdRate:Number($('#usdRate').value),theme:$('#theme').value});toast('تم تحديث الإعدادات')});on('#backup',backup);on('#restore',()=>{});const restore=$('#restore');if(restore)restore.onchange=restoreBackup;on('#exportCsv',exportCsv);$$('[data-go]').forEach(b=>b.onclick=()=>nav(b.dataset.go));$$('[data-delete]').forEach(b=>b.onclick=async()=>{if(confirm('هل تريد حذف هذا السجل؟')){try{await remove(b.dataset.delete,b.dataset.id);toast('تم الحذف')}catch(e){console.error(e);toast(e.message||'تعذر الحذف')}}});$$('[data-done]').forEach(b=>b.onclick=async()=>{const t=data.tasks.find(x=>x.id===b.dataset.done);if(t)await put('tasks',{...t,done:!t.done})});}
 function budgetForm(){const cats=['المنزل','الطعام','النقل','الصحة','التعليم','الاتصالات','الترفيه','التسوق','فواتير','أخرى'];openForm('تحديد ميزانية شهرية',[{name:'category',label:'الفئة',type:'select',options:cats.map(x=>({value:x,label:x}))},{name:'limit',label:'الحد الشهري بالدينار العراقي',type:'number',min:1,step:1,required:true}],{},async v=>{await saveSettings({budget:{...(data.settings.budget||{}),[v.category]:Number(v.limit)}})})}
-function transactionForm(type){const cats=type==='income'?['راتب','عمل إضافي','أرباح','هدية','أخرى']:['المنزل','الطعام','النقل','الصحة','التعليم','الاتصالات','الترفيه','التسوق','فواتير','أخرى'];openForm(type==='income'?'إضافة دخل':'إضافة مصروف',[{name:'title',label:'البيان',required:true},{name:'amount',label:'المبلغ',type:'number',min:0,step:'0.01',required:true},{name:'currency',label:'العملة',type:'select',options:[{value:'IQD',label:'دينار عراقي'},{value:'USD',label:'دولار أمريكي'}]},{name:'category',label:'الفئة',type:'select',options:cats.map(x=>({value:x,label:x}))},{name:'date',label:'التاريخ',type:'date',value:today()},{name:'accountId',label:'الحساب',type:'select',options:[{value:'',label:'غير محدد'},...data.accounts.map(a=>({value:a.id,label:a.name}))]},{name:'memo',label:'ملاحظات',type:'textarea',full:true}],{currency:data.settings.baseCurrency,date:today()},async v=>{const tx={id:uid(),...v,type};await put('transactions',tx);if(v.accountId){const a=data.accounts.find(x=>x.id===v.accountId);if(a)await put('accounts',{...a,balance:Number(a.balance)+(type==='income'?Number(v.amount):-Number(v.amount))})}})}
+function transactionForm(type){const cats=type==='income'?['راتب','عمل إضافي','أرباح','هدية','أخرى']:['المنزل','الطعام','النقل','الصحة','التعليم','الاتصالات','الترفيه','التسوق','فواتير','أخرى'];openForm(type==='income'?'إضافة دخل':'إضافة مصروف',[{name:'title',label:'البيان',required:true},{name:'amount',label:'المبلغ',type:'number',min:0.01,step:'0.01',required:true},{name:'currency',label:'العملة',type:'select',options:[{value:'IQD',label:'دينار عراقي'},{value:'USD',label:'دولار أمريكي'}]},{name:'category',label:'الفئة',type:'select',options:cats.map(x=>({value:x,label:x}))},{name:'date',label:'التاريخ',type:'date',value:today()},{name:'accountId',label:'الحساب',type:'select',options:[{value:'',label:'غير محدد'},...data.accounts.map(a=>({value:a.id,label:a.name+' · '+a.currency}))]},{name:'memo',label:'ملاحظات',type:'textarea',full:true}],{currency:data.settings.baseCurrency,date:today()},async v=>{if(!(Number(v.amount)>0))throw Error('يجب أن يكون المبلغ أكبر من صفر');const tx={id:uid(),...v,type};const updates=[];if(v.accountId){const a=data.accounts.find(x=>x.id===v.accountId);if(a){const delta=convertCurrency(v.amount,v.currency,a.currency||'IQD');updates.push({...a,balance:Number(a.balance)+(type==='income'?delta:-delta)})}}await writeFinancialTransaction(tx,updates)})}
 
-function transferForm(){if(data.accounts.length<2)return toast('أضف حسابين على الأقل قبل إجراء التحويل');openForm('تحويل بين حسابين',[{name:'accountId',label:'من الحساب',type:'select',options:data.accounts.map(a=>({value:a.id,label:a.name+' · '+a.currency}))},{name:'transferTo',label:'إلى الحساب',type:'select',options:data.accounts.map(a=>({value:a.id,label:a.name+' · '+a.currency}))},{name:'amount',label:'المبلغ من الحساب الأول',type:'number',min:0,step:'0.01',required:true},{name:'date',label:'التاريخ',type:'date',value:today()},{name:'memo',label:'ملاحظات',type:'text'}],{date:today()},async v=>{if(v.accountId===v.transferTo)throw Error('اختر حسابين مختلفين');const from=data.accounts.find(a=>a.id===v.accountId),to=data.accounts.find(a=>a.id===v.transferTo);const rate=Number(data.settings.usdRate)||1500;const targetAmount=from.currency===to.currency?Number(v.amount):from.currency==='USD'?Number(v.amount)*rate:Number(v.amount)/rate;const tx={id:uid(),title:'تحويل: '+from.name+' ← '+to.name,type:'transfer',category:'تحويل',date:v.date,amount:Number(v.amount),currency:from.currency,accountId:from.id,transferTo:to.id,targetAmount,memo:v.memo};await put('transactions',tx);await put('accounts',{...from,balance:Number(from.balance)-Number(v.amount)});await put('accounts',{...to,balance:Number(to.balance)+targetAmount})})}
+function transferForm(){
+  if(data.accounts.length<2)return toast('أضف حسابين على الأقل قبل إجراء التحويل');
+  openForm('تحويل بين حسابين',[{name:'accountId',label:'من الحساب',type:'select',options:data.accounts.map(a=>({value:a.id,label:a.name+' · '+a.currency}))},{name:'transferTo',label:'إلى الحساب',type:'select',options:data.accounts.map(a=>({value:a.id,label:a.name+' · '+a.currency}))},{name:'amount',label:'المبلغ من الحساب الأول',type:'number',min:0.01,step:'0.01',required:true},{name:'date',label:'التاريخ',type:'date',value:today()},{name:'memo',label:'ملاحظات',type:'text'}],{date:today()},async v=>{
+    if(v.accountId===v.transferTo)throw Error('اختر حسابين مختلفين');
+    if(!(Number(v.amount)>0))throw Error('يجب أن يكون المبلغ أكبر من صفر');
+    const from=data.accounts.find(a=>a.id===v.accountId),to=data.accounts.find(a=>a.id===v.transferTo);
+    const targetAmount=convertCurrency(v.amount,from.currency||'IQD',to.currency||'IQD');
+    const tx={id:uid(),title:'تحويل: '+from.name+' ← '+to.name,type:'transfer',category:'تحويل',date:v.date,amount:Number(v.amount),currency:from.currency||'IQD',accountId:from.id,transferTo:to.id,targetAmount,targetCurrency:to.currency||'IQD',memo:v.memo};
+    await writeFinancialTransaction(tx,[{...from,balance:Number(from.balance)-Number(v.amount)},{...to,balance:Number(to.balance)+targetAmount}]);
+  })
+}
 function eventForm(){openForm('إضافة موعد',[{name:'title',label:'عنوان الموعد',required:true},{name:'date',label:'التاريخ',type:'date',value:today()},{name:'time',label:'الوقت',type:'time'},{name:'place',label:'المكان'},{name:'category',label:'التصنيف',type:'select',options:['شخصي','عمل','اجتماع','صحي','أخرى'].map(x=>({value:x,label:x}))},{name:'details',label:'التفاصيل',type:'textarea',full:true}],{date:today()},v=>put('events',{id:uid(),...v}))}
 function taskForm(){openForm('إضافة مهمة',[{name:'title',label:'المهمة',required:true},{name:'date',label:'تاريخ الاستحقاق',type:'date',value:today()},{name:'priority',label:'الأولوية',type:'select',options:['منخفضة','عادية','عالية','عاجلة'].map(x=>({value:x,label:x}))},{name:'details',label:'تفاصيل',type:'textarea',full:true}],{date:today(),priority:'عادية'},v=>put('tasks',{id:uid(),...v,done:false}))}
 function accountForm(){openForm('إضافة حساب أو بطاقة',[{name:'name',label:'اسم الحساب / البطاقة',required:true},{name:'bank',label:'اسم البنك أو الجهة'},{name:'type',label:'النوع',type:'select',options:['حساب بنكي','نقدي','Visa','Mastercard','محفظة إلكترونية'].map(x=>({value:x,label:x}))},{name:'balance',label:'الرصيد الحالي',type:'number',step:'0.01'},{name:'currency',label:'العملة',type:'select',options:[{value:'IQD',label:'دينار عراقي'},{value:'USD',label:'دولار أمريكي'}]},{name:'last4',label:'آخر أربعة أرقام فقط'},{name:'expiry',label:'تاريخ الانتهاء (اختياري)',type:'month'}],{type:'حساب بنكي',currency:data.settings.baseCurrency,balance:0},v=>put('accounts',{id:uid(),...v}))}
@@ -69,5 +203,8 @@ function backup(){const blob=new Blob([JSON.stringify({version:1,exportedAt:new 
 async function restoreBackup(e){const f=e.target.files[0];if(!f)return;try{const obj=JSON.parse(await f.text());if(!obj.data||!confirm('سيتم دمج بيانات النسخة مع بيانات الحساب الحالي. هل تتابع؟'))return;for(const col of ['transactions','accounts','events','tasks','apps','notes','projects'])for(const x of (obj.data[col]||[]))await put(col,{...x,id:x.id||uid()});if(obj.data.settings)await saveSettings(obj.data.settings);toast('اكتمل استيراد البيانات')}catch{toast('ملف النسخة غير صالح')}e.target.value=''}
 function exportCsv(){const rows=[['البيان','النوع','الفئة','التاريخ','المبلغ','العملة'],...data.transactions.map(t=>[t.title,t.type,t.category,t.date,t.amount,t.currency])];const csv='\ufeff'+rows.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='mihwar-transactions-'+today()+'.csv';a.click();URL.revokeObjectURL(a.href)}
 $$('.nav-item[data-page]').forEach(b=>b.addEventListener('click',()=>nav(b.dataset.page)));$('#themeToggle').onclick=()=>saveSettings({theme:document.body.classList.contains('dark')?'light':'dark'});$('#menuBtn').onclick=()=>$('.sidebar').classList.toggle('open');$$('.tab').forEach(b=>b.onclick=()=>{authMode=b.dataset.auth;$$('.tab').forEach(x=>x.classList.toggle('active',x===b));$('#authSubmit').textContent=authMode==='signup'?'إنشاء الحساب':'دخول آمن';$('#authPassword').autocomplete=authMode==='signup'?'new-password':'current-password'});
-if('serviceWorker' in navigator && location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+if('serviceWorker' in navigator && location.protocol!=='file:'){
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!window.__mihwarSwReloaded){window.__mihwarSwReloaded=true;location.reload()}});
+  navigator.serviceWorker.register('./sw.js').then(reg=>reg.update()).catch(err=>console.warn('[MIHWAR] Service worker:',err));
+}
 startFirebase();
