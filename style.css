@@ -12,3 +12,6 @@
 @media(max-width:700px){.sidebar-backdrop{display:block;position:fixed;inset:0;background:#071a1780;opacity:0;visibility:hidden;transition:.2s;z-index:9}.sidebar-backdrop.visible{opacity:1;visibility:visible}.sidebar{z-index:10}}
 
 .form-grid label[hidden]{display:none!important}
+
+/* Mihwar V3: responsive action groups and notification details */
+.data-table td .toolbar{gap:6px;flex-wrap:wrap;align-items:center}.data-table td small{display:block;color:var(--muted);margin-top:3px}.security-box p{line-height:1.8}.badge{white-space:nowrap}
