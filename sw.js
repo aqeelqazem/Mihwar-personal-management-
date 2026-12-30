@@ -1,4 +1,4 @@
-const CACHE='mihwar-shell-v4';
+const CACHE='mihwar-shell-v3';
 const ASSETS=['./','./index.html','./style.css','./app.js','./config.js','./manifest.json','./icon.svg'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('mihwar-shell-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
@@ -20,5 +20,3 @@ self.addEventListener('fetch',event=>{
     return response;
   })));
 });
-
-self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{for(const client of list){if('focus' in client)return client.focus()}return clients.openWindow('./index.html')}))});
