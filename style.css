@@ -37,3 +37,6 @@ body.gradient .primary{background:linear-gradient(110deg,#5868c7,#328d83)}
 @media(max-width:700px){.trend-chart{height:165px;gap:6px}.trend-bars{height:130px;width:100%}.trend-col small{font-size:9px}}
 .report-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
 @media(max-width:700px){.report-filters{grid-template-columns:1fr}}
+
+/* Mihwar V3.3.2: compact budget item actions */
+.budget-item{padding:6px 0;border-bottom:1px solid var(--line)}.budget-item:last-of-type{border-bottom:0}.budget-item .bar-row{margin:6px 0 2px}.budget-actions{display:flex;gap:8px;justify-content:flex-end}.budget-actions .link-btn{min-height:28px;padding:3px 6px;font-size:11px}
